@@ -45,7 +45,7 @@ h1 .o{color:transparent;-webkit-text-stroke:1px #d8d4cb88;transition:.4s}h1:hove
 .meta h3{font:500 16px var(--body);margin:0;cursor:pointer}.meta h3:hover{color:var(--red)}
 .meta p{margin:0;color:#89867e;font-size:10px;line-height:1.7;flex:1}
 .tags{display:flex;gap:6px;flex-wrap:wrap;font-size:9px;color:#9d9a92}.tags span{border:1px solid #ffffff26;padding:3px 7px}
-.btns{display:flex;gap:8px;margin-top:6px}
+.btns{display:flex;gap:8px;margin-top:6px;flex-wrap:wrap}.btns .btn{flex:1 1 calc(50% - 4px);min-width:0}
 .btn{flex:1;text-align:center;font-size:10px;letter-spacing:.06em;padding:10px 8px;border:1px solid var(--red);color:var(--red);transition:.2s}
 .btn.fill{background:var(--red);color:#090909;font-weight:500}.btn:hover{transform:translateY(-2px);box-shadow:3px 3px 0 #ff343d44}
 .empty{grid-column:1/-1;border:1px dashed #ffffff30;padding:60px 20px;text-align:center;font-size:12px;line-height:2;color:var(--muted)}.empty b{color:var(--red);font-weight:400}
@@ -142,7 +142,7 @@ textarea#exp{display:none;width:100%;height:120px;margin-top:10px;background:#09
 <span class="irow"><input id="f-imgurl" type="url" placeholder="Paste an image link, then press ADD"><button type="button" id="f-add">ADD</button></span></label>
 <label>OR UPLOAD FROM YOUR DEVICE<input id="f-file" type="file" accept="image/*" multiple></label>
 <div class="fimgs" id="f-imgs"></div>
-<div class="arow" style="margin:0"><button type="button" id="f-save">SAVE PACK</button><button type="button" id="f-clear">CLEAR FORM</button></div>
+<div class="arow" style="margin:0"><button type="button" id="f-fetch">FETCH GALLERY FROM PAGE LINK</button><button type="button" id="f-save">SAVE PACK</button><button type="button" id="f-clear">CLEAR FORM</button></div>
 <div id="f-msg"></div>
 </div></details>
 <div class="arow"><button id="exp-btn">EXPORT packs</button><button id="clr">CLEAR imported</button><button id="rst">RESTORE deleted</button></div>
@@ -257,13 +257,29 @@ const pageImages=(d,raw)=>{
     .forEach(u=>{const k=upImg(u);if(!seen.has(k))seen.set(k,u)});
   return [...seen.values()];
 };
+const PROXIES=[
+  u=>'https://r.jina.ai/'+u,
+  u=>'https://api.allorigins.win/raw?url='+encodeURIComponent(u),
+  u=>'https://corsproxy.io/?url='+encodeURIComponent(u),
+  u=>'https://api.codetabs.com/v1/proxy?quest='+encodeURIComponent(u)
+];
+async function viaProxy(url,px){
+  const c=new AbortController(),t=setTimeout(()=>c.abort(),9000);
+  try{const r=await fetch(px(url),{signal:c.signal});return r.ok?await r.text():''}catch(e){return ''}finally{clearTimeout(t)}
+}
+/* CurseForge keeps screenshots on a separate /gallery tab, so look there and on the main page */
 async function cfGallery(page){
-  for(const px of ['https://api.allorigins.win/raw?url=','https://corsproxy.io/?url=']){
-    try{const r=await fetch(px+encodeURIComponent(page));if(!r.ok)continue;
-      const raw=await r.text();const im=pageImages(new DOMParser().parseFromString(raw,'text/html'),raw);
-      if(im.length)return im}catch(e){}
-  }
-  return [];
+  const one=async u=>{
+    for(const px of PROXIES){
+      const raw=await viaProxy(u,px);if(!raw)continue;
+      const im=pageImages(new DOMParser().parseFromString(raw,'text/html'),raw);
+      if(im.length)return im;
+    }
+    return [];
+  };
+  const base=page.replace(/\/(gallery|files|comments|relations|images)\/?$/i,'').replace(/\/+$/,'');
+  const res=await Promise.all([one(base+'/gallery'),one(base)]);
+  return [...new Map(res.flat().map(u=>[upImg(u),u])).values()];
 }
 async function fromCurseForge(url){
   let parsed;
@@ -307,9 +323,10 @@ async function fromCurseForge(url){
   };
 }
 async function cfFallback(page,slug){
-  const r=await fetch('https://api.allorigins.win/raw?url='+encodeURIComponent(page));
-  if(!r.ok)throw new Error('Could not load the project from CurseForge (HTTP '+r.status+').');
-  const raw=await r.text();const d=new DOMParser().parseFromString(raw,'text/html');
+  let raw='';
+  for(const px of PROXIES.slice(1)){raw=await viaProxy(page,px);if(raw&&!/just a moment|attention required/i.test(raw.slice(0,4000)))break;raw=''}
+  if(!raw)throw new Error('Could not load the project from CurseForge. Try again later or add the pack manually below.');
+  const d=new DOMParser().parseFromString(raw,'text/html');
   const meta=(...names)=>{for(const n of names){const el=d.querySelector(`meta[property="${n}"],meta[name="${n}"]`);if(el&&el.content)return el.content}return ''};
   const title=meta('og:title','twitter:title')||d.querySelector('h1')?.textContent?.trim()||slug;
   if(/just a moment|attention required/i.test(d.title+' '+d.body.textContent))throw new Error('CurseForge blocked the automated request. Try again later or add the pack manually below.');
@@ -318,7 +335,7 @@ async function cfFallback(page,slug){
   const images=[...d.querySelectorAll('meta[property="og:image"],meta[name="twitter:image"],.project-image img,.gallery img')]
     .map(x=>safe(x.content||x.src||x.getAttribute('src'))).filter(Boolean);
   const extra=[...d.querySelectorAll('img[src*="forgecdn"]')].map(x=>safe(x.getAttribute('src'))).filter(x=>x&&!/avatars|logos/.test(x));
-  images.push(...extra,...pageImages(d,raw));
+  images.push(...extra,...pageImages(d,raw),...(await cfGallery(page)));
   const dEl=d.querySelector('.project-description,.description-content');
   if(dEl)images.push(...[...dEl.querySelectorAll('img')].map(x=>safe(x.getAttribute('src')||x.getAttribute('data-src'))).filter(Boolean));
   const text=d.body.textContent||'';
@@ -346,7 +363,7 @@ async function importPack(){
     if(all().some(x=>x.id===p.id)){msg.textContent='This pack is already added.';return}
     mine.unshift(p);save();render();$('#url').value='';
     const n=(p.images||[]).length;
-    msg.textContent='✓ Added: '+p.title+(n?` · ${n} gallery image${n>1?'s':''} found`:' · no gallery images were found. Press EDIT below to add them.');
+    msg.textContent='✓ Added: '+p.title+(n?` · ${n} gallery image${n>1?'s':''} found`:' · no gallery images were found. Press EDIT, then FETCH GALLERY or paste image links.');
   }catch(e){
     msg.className='err';
     const net=/failed to fetch|networkerror|load failed/i.test(e.message||'');
@@ -407,7 +424,7 @@ function render(){
    <div class="art" data-id="${esc(p.id)}">${p.thumb?`<img src="${esc(p.thumb)}" alt="${esc(p.title)}" loading="lazy" onerror="this.remove()">`:''}<span class="no">${String(i+1).padStart(2,'0')}</span><span class="src">${esc(p.source)}</span></div>
    <div class="meta"><h3 data-id="${esc(p.id)}">${esc(p.title)}</h3><p>${esc((p.summary||'').slice(0,110))}</p>
    <div class="tags">${p.downloads?`<span>↓ ${fmt(p.downloads)}</span>`:''}${(p.versions||[]).slice(0,2).map(v=>`<span>${esc(v)}</span>`).join('')}</div>
-   <div class="btns"><a class="btn fill" href="${esc(p.dl)}" target="_blank" rel="noopener">DOWNLOAD ↓</a><a class="btn" data-id="${esc(p.id)}" href="#" onclick="return false">VIEW</a>${(mine.some(x=>x.id===p.id)||isAdm())?`<button class="btn" type="button" data-rm="${esc(p.id)}" title="Remove this pack">DELETE ✕</button>`:''}</div></div></article>`).join('')
+   <div class="btns"><a class="btn fill" href="${esc(p.dl)}" target="_blank" rel="noopener">DOWNLOAD ↓</a><a class="btn" data-id="${esc(p.id)}" href="#" onclick="return false">VIEW</a>${(mine.some(x=>x.id===p.id)||isAdm())?`<button class="btn" type="button" data-ed="${esc(p.id)}" title="Edit this pack">EDIT ✎</button><button class="btn" type="button" data-rm="${esc(p.id)}" title="Remove this pack">DELETE ✕</button>`:''}</div></div></article>`).join('')
    :`<div class="empty"><b>NO PACKS YET.</b><br>Nothing has been added.<br>Add <b>#admin</b> to the end of the page address and import a pack link.</div>`;
   $('#alist').innerHTML=all().map(p=>`<div><span>${esc(p.title)}</span><button type="button" data-ed="${esc(p.id)}">EDIT</button><button type="button" data-rm="${esc(p.id)}">DELETE</button></div>`).join('');
 }
@@ -444,6 +461,13 @@ $('#rst').onclick=()=>{hidden=[];saveH();render()};
 $('#clr').onclick=()=>{const snap=[...mine];if(!snap.length)return;mine=[];save();render();toast('Cleared imported packs',()=>{mine=snap;save();render()})};
 $('#f-add').onclick=()=>{const v=$('#f-imgurl').value.trim();if(!safe(v)){formMsg('Paste a full image link starting with https://');return}fImgs.push(v);$('#f-imgurl').value='';formMsg('',false);renderImgs()};
 $('#f-file').onchange=async e=>{for(const f of e.target.files){try{fImgs.push(await fileToData(f))}catch(x){formMsg('Could not read '+f.name)}}e.target.value='';renderImgs()};
+$('#f-fetch').onclick=async()=>{
+  const pg=$('#f-page').value.trim();if(!/curseforge\.com\//i.test(pg)){formMsg('Add the CurseForge page link first.');return}
+  const b=$('#f-fetch');b.disabled=true;formMsg('Fetching gallery images...',false);
+  const im=await cfGallery(pg);b.disabled=false;
+  const have=new Set(fImgs.map(upImg));let n=0;im.forEach(u=>{if(!have.has(upImg(u))){fImgs.push(u);n++}});renderImgs();
+  n?formMsg(`✓ ${n} image${n>1?'s':''} added. Press SAVE to keep them.`,false):formMsg('No gallery images were found automatically. Paste image links above instead.');
+};
 $('#f-save').onclick=savePack;$('#f-clear').onclick=resetForm;
 const adm=()=>$('#admin').classList.toggle('show',location.hash==='#admin');
 addEventListener('hashchange',()=>{adm();render()});adm();render();
