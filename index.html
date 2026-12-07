@@ -300,8 +300,8 @@ async function fromCurseForge(url){
   let parsed;
   try{parsed=new URL(/^https?:\/\//i.test(url)?url:'https://'+url)}catch(e){throw new Error('Paste a valid CurseForge URL.')}
   if(!/^(www\.)?curseforge\.com$/i.test(parsed.hostname))throw new Error('That does not look like a CurseForge link.');
-  const m=parsed.pathname.match(/^\/(minecraft|minecraft-bedrock)\/texture-packs\/([\w-]+)/i);
-  if(!m)throw new Error('Paste a CurseForge Java or Bedrock texture-pack URL.');
+  const m=parsed.pathname.match(/^\/(minecraft|minecraft-bedrock)\/(texture-packs|shaders)\/([\w-]+)/i);
+  if(!m)throw new Error('Paste a CurseForge Java/Bedrock texture-pack or Java shader URL.');
   const page=`https://www.curseforge.com${parsed.pathname.replace(/\/+$/,'')}`;
   const apiPath=parsed.pathname.replace(/\/+$/,'');
   let d;
@@ -312,7 +312,7 @@ async function fromCurseForge(url){
       d=await getJSON('https://api.cfwidget.com'+apiPath);
     }
     if(!d||(!d.title&&!d.name))throw new Error('Project data missing');
-  }catch(e){return await cfFallback(page,m[2])}
+  }catch(e){return await cfFallback(page,m[3])}
   const rawDesc=d.description||d.body||'';
   const desc=txt(rawDesc);
   const total=typeof d.downloads==='number'?d.downloads:
@@ -328,7 +328,7 @@ async function fromCurseForge(url){
   const versions=Array.isArray(d.versions)?d.versions:
     (d.game_versions||Object.keys(d.versions||{}));
   return {
-    id:'cf-'+(d.id||m[2]),source:'CurseForge',title:d.title||d.name||m[2],
+    id:'cf-'+(d.id||m[3]),source:'CurseForge',title:d.title||d.name||m[3],
     summary:d.summary||d.short_description||'',
     thumb,images:[...new Map(gallery.map(u=>[upImg(u),u])).values()].filter(x=>x!==thumb).slice(0,12),
     desc:desc.t.slice(0,4000)||String(rawDesc).replace(/<[^>]+>/g,' ').slice(0,4000),html:cleanHTML(rawDesc),
