@@ -54,6 +54,7 @@ h1 .o{color:transparent;-webkit-text-stroke:1px #d8d4cb88;transition:.4s}h1:hove
 .admin.show{display:block}
 .admin h2{font:700 20px var(--display);letter-spacing:-.06em;margin:0 0 6px}.admin h2 span{color:var(--red)}
 .admin .hint{font-size:10px;color:var(--muted);line-height:1.8;margin:0 0 14px}
+.gh{margin-top:14px;border-color:#ff343d66}.gh #gh-msg{font-size:10px;line-height:1.8;color:#c9c5bc;min-height:16px}.gh #gh-msg.err{color:var(--red)}.gh #gh-publish-btn{border-color:var(--red);color:var(--red)}.gh #gh-publish-btn:disabled{opacity:.5;cursor:wait}
 .irow{display:flex;gap:0}.irow input{flex:1;min-width:0;background:none;border:1px solid #aaa69e45;border-right:0;outline:0;color:var(--paper);font:12px var(--mono);padding:14px}
 .irow input:focus{border-color:var(--red)}.irow button{background:var(--red);color:#090909;padding:0 22px;font-size:11px;font-weight:500}.irow button:disabled{opacity:.5}
 #msg{font-size:11px;margin-top:12px;min-height:16px;color:#c9c5bc}#msg.err{color:var(--red)}
@@ -146,6 +147,14 @@ textarea#exp{display:none;width:100%;height:120px;margin-top:10px;background:#09
 <div id="f-msg"></div>
 </div></details>
 <div class="arow"><button id="exp-btn">EXPORT packs</button><button id="clr">CLEAR imported</button><button id="rst">RESTORE deleted</button></div>
+<details class="ed gh" id="gh-publish">
+<summary>GITHUB AUTO-PUBLISH — UPDATE THE LIVE WEBSITE</summary>
+<div class="fg">
+<p class="hint">Enter a fine-grained GitHub token with access to this repository only (Contents: Read and write). The token is kept in this page's memory only and is not saved in browser storage. Never share it with anyone.</p>
+<label>GITHUB PERSONAL ACCESS TOKEN<input id="gh-token" type="password" autocomplete="off" placeholder="github_pat_..." spellcheck="false"></label>
+<div class="arow" style="margin:0"><button type="button" id="gh-publish-btn">PUBLISH TO GITHUB →</button></div>
+<div id="gh-msg" role="status" aria-live="polite"></div>
+</div></details>
 <textarea id="exp" readonly></textarea>
 </section>
 
@@ -469,6 +478,43 @@ $('#f-fetch').onclick=async()=>{
   n?formMsg(`✓ ${n} image${n>1?'s':''} added. Press SAVE to keep them.`,false):formMsg('No gallery images were found automatically. Paste image links above instead.');
 };
 $('#f-save').onclick=savePack;$('#f-clear').onclick=resetForm;
+/* ---------- GITHUB PUBLISH ---------- */
+let ghToken='';
+const GH_OWNER='LitMUNEEB',GH_REPO='litmuneebpacks.github.io',GH_PATH='index.html';
+const ghStatus=(message,error=false)=>{const el=$('#gh-msg');el.className=error?'err':'';el.textContent=message};
+const utf8ToB64=s=>{const bytes=new TextEncoder().encode(s);let bin='';for(let i=0;i<bytes.length;i+=0x8000)bin+=String.fromCharCode(...bytes.subarray(i,i+0x8000));return btoa(bin)};
+const b64ToUtf8=s=>{const bin=atob(s.replace(/\s/g,''));const bytes=Uint8Array.from(bin,c=>c.charCodeAt(0));return new TextDecoder().decode(bytes)};
+async function publishGitHub(){
+  const input=$('#gh-token'),btn=$('#gh-publish-btn');
+  const token=input.value.trim();
+  if(!token){ghStatus('Paste your GitHub token first.',true);return}
+  btn.disabled=true;ghStatus('Connecting to GitHub...');
+  const headers={'Accept':'application/vnd.github+json','Authorization':'Bearer '+token,'X-GitHub-Api-Version':'2022-11-28'};
+  try{
+    const repoRes=await fetch(`https://api.github.com/repos/${GH_OWNER}/${GH_REPO}`,{headers});
+    if(!repoRes.ok)throw new Error(repoRes.status===401?'GitHub rejected this token. Check that it is valid.':repoRes.status===404?'Repository not found, or this token cannot access it.':`GitHub repository check failed (${repoRes.status}).`);
+    const repo=await repoRes.json(),branch=repo.default_branch||'main';
+    const fileUrl=`https://api.github.com/repos/${GH_OWNER}/${GH_REPO}/contents/${GH_PATH}?ref=${encodeURIComponent(branch)}`;
+    const fileRes=await fetch(fileUrl,{headers});
+    if(!fileRes.ok)throw new Error(fileRes.status===404?'index.html was not found in the repository root. Check the file name/path.':`Could not read index.html (${fileRes.status}).`);
+    const file=await fileRes.json(),current=b64ToUtf8(file.content||'');
+    const packs=all();
+    const replacement='const PACKS='+JSON.stringify(packs)+';';
+    const updated=current.replace(/const\s+PACKS\s*=\s*\[.*?\]\s*;/s,replacement);
+    if(updated===current&&!/const\s+PACKS\s*=\s*\[.*?\]\s*;/s.test(current))throw new Error('Could not locate the PACKS list in index.html. No changes were published.');
+    if(updated===current)throw new Error('No changes detected in the PACKS list.');
+    ghStatus('Uploading '+packs.length+' pack(s) to GitHub...');
+    const putRes=await fetch(`https://api.github.com/repos/${GH_OWNER}/${GH_REPO}/contents/${GH_PATH}`,{
+      method:'PUT',headers:{...headers,'Content-Type':'application/json'},
+      body:JSON.stringify({message:'Update texture pack archive from admin panel',content:utf8ToB64(updated),sha:file.sha,branch})
+    });
+    if(!putRes.ok){let detail='';try{detail=(await putRes.json()).message||''}catch(e){}throw new Error(`GitHub publish failed (${putRes.status})${detail?': '+detail:''}`)}
+    ghStatus(`✓ Published ${packs.length} pack(s). GitHub Pages will update after the commit is deployed. You can clear the token now.`);
+    input.value='';ghToken='';
+  }catch(e){ghStatus('✗ '+(e.message||'Publish failed. Check your connection and token.'),true)}
+  finally{btn.disabled=false}
+}
+$('#gh-publish-btn').onclick=publishGitHub;
 const adm=()=>$('#admin').classList.toggle('show',location.hash==='#admin');
 addEventListener('hashchange',()=>{adm();render()});adm();render();
 </script>
