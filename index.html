@@ -195,9 +195,9 @@ function cleanHTML(html){
   walk(d.body);return d.body.innerHTML.trim();
 }
 function gallery(p){
-  const imgs=[...new Set([p.thumb,...(p.images||[])].filter(Boolean))];
+  const imgs=[...new Map([p.thumb,...(p.images||[])].filter(Boolean).map(u=>[upImg(u),u])).values()];
   if(!imgs.length)return '';
-  return `<div class="gal${imgs.length<2?' one':''}"><button class="nv pv" type="button" data-g="-1" aria-label="Previous">‹</button><div class="track" id="trk">${imgs.map((u,i)=>`<img src="${esc(u)}" alt="" ${i?'loading="lazy" ':''}onerror="this.remove();galUpd()">`).join('')}</div><button class="nv nx" type="button" data-g="1" aria-label="Next">›</button><span class="ct" id="gct"></span></div>`;
+  return `<div class="gal${imgs.length<2?' one':''}"><button class="nv pv" type="button" data-g="-1" aria-label="Previous">‹</button><div class="track" id="trk">${imgs.map((u,i)=>`<img src="${esc(upImg(u))}" ${upImg(u)!==u?`data-alt="${esc(u)}" `:''}alt="" ${i?'loading="lazy" ':''}onerror="if(this.dataset.alt){this.src=this.dataset.alt;delete this.dataset.alt}else{this.remove();galUpd()}">`).join('')}</div><button class="nv nx" type="button" data-g="1" aria-label="Next">›</button><span class="ct" id="gct"></span></div>`;
 }
 function galUpd(){
   const t=$('#trk');if(!t)return;const n=t.children.length,i=Math.round(t.scrollLeft/(t.clientWidth||1));
@@ -214,6 +214,26 @@ function galMove(d){
 const getJSON=async u=>{const r=await fetch(u);if(!r.ok)throw new Error('HTTP '+r.status);return r.json()};
 const txt=h=>{const d=new DOMParser().parseFromString(h||'','text/html');return {t:(d.body.textContent||'').replace(/\s+\n/g,'\n').trim(),imgs:[...d.images].map(i=>i.src).filter(safe)}};
 
+
+const upImg=u=>String(u||'').replace(/\/attachments\/thumbnails\/(\d+)\/(\d+)\/\d+\/\d+\//,'/attachments/$1/$2/');
+const pageImages=(d,raw)=>{
+  const out=[];
+  d.querySelectorAll('img,source,a[href]').forEach(el=>['src','data-src','data-lazy-src','srcset','href'].forEach(a=>{
+    const v=el.getAttribute(a);if(v)v.split(',').forEach(s=>out.push(s.trim().split(/\s+/)[0]))}));
+  (raw.match(/https?:\/\/media\.forgecdn\.net\/[^"'\s<>)\\]+/g)||[]).forEach(u=>out.push(u));
+  const seen=new Map();
+  out.map(u=>u.replace(/&amp;/g,'&')).filter(u=>/^https?:\/\/media\.forgecdn\.net\/attachments\//i.test(u)&&/\.(png|jpe?g|webp|gif)(\?|$)/i.test(u))
+    .forEach(u=>{const k=upImg(u);if(!seen.has(k))seen.set(k,u)});
+  return [...seen.values()];
+};
+async function cfGallery(page){
+  for(const px of ['https://api.allorigins.win/raw?url=','https://corsproxy.io/?url=']){
+    try{const r=await fetch(px+encodeURIComponent(page));if(!r.ok)continue;
+      const raw=await r.text();const im=pageImages(new DOMParser().parseFromString(raw,'text/html'),raw);
+      if(im.length)return im}catch(e){}
+  }
+  return [];
+}
 async function fromCurseForge(url){
   let parsed;
   try{parsed=new URL(url)}catch(e){throw new Error('Valid CurseForge URL paste karo.')}
@@ -237,7 +257,9 @@ async function fromCurseForge(url){
     (d.downloads&&Number(d.downloads.total||d.downloads.count))||
     Number(d.total_downloads||d.download_count||0);
   const thumb=safe(d.thumbnail||d.logo||d.icon);
-  const gallery=[...(Array.isArray(d.images)?d.images:[]),...desc.imgs]
+  const jsonImgs=(JSON.stringify(d).match(/https?:\/\/media\.forgecdn\.net\/attachments\/[^"\s\\]+\.(?:png|jpe?g|webp|gif)/gi)||[]);
+  const scraped=await cfGallery(page);
+  const gallery=[...(Array.isArray(d.images)?d.images:[]),...desc.imgs,...jsonImgs,...scraped]
     .map(x=>typeof x==='string'?x:(x.url||x.src||'')).map(safe).filter(Boolean);
   const file=d.download||{};
   const fileId=file.id||file.file_id;
@@ -246,7 +268,7 @@ async function fromCurseForge(url){
   return {
     id:'cf-'+(d.id||m[2]),source:'CurseForge',title:d.title||d.name||m[2],
     summary:d.summary||d.short_description||'',
-    thumb,images:[...new Set(gallery)].filter(x=>x!==thumb).slice(0,12),
+    thumb,images:[...new Map(gallery.map(u=>[upImg(u),u])).values()].filter(x=>x!==thumb).slice(0,12),
     desc:desc.t.slice(0,4000)||String(rawDesc).replace(/<[^>]+>/g,' ').slice(0,4000),html:cleanHTML(rawDesc),
     downloads:total,versions:[...new Set(versions)].slice(0,4),
     page,dl:file.url||file.download_url||(fileId?`${page}/download/${fileId}`:`${page}/files`),
@@ -256,7 +278,7 @@ async function fromCurseForge(url){
 async function cfFallback(page,slug){
   const r=await fetch('https://api.allorigins.win/raw?url='+encodeURIComponent(page));
   if(!r.ok)throw new Error('CurseForge se project data nahi mila (HTTP '+r.status+').');
-  const d=new DOMParser().parseFromString(await r.text(),'text/html');
+  const raw=await r.text();const d=new DOMParser().parseFromString(raw,'text/html');
   const meta=(...names)=>{for(const n of names){const el=d.querySelector(`meta[property="${n}"],meta[name="${n}"]`);if(el&&el.content)return el.content}return ''};
   const title=meta('og:title','twitter:title')||d.querySelector('h1')?.textContent?.trim()||slug;
   if(/just a moment|attention required/i.test(d.title+' '+d.body.textContent))throw new Error('CurseForge ne automated request block kar di. Thori dair baad dobara try karo.');
@@ -265,12 +287,12 @@ async function cfFallback(page,slug){
   const images=[...d.querySelectorAll('meta[property="og:image"],meta[name="twitter:image"],.project-image img,.gallery img')]
     .map(x=>safe(x.content||x.src||x.getAttribute('src'))).filter(Boolean);
   const extra=[...d.querySelectorAll('img[src*="forgecdn"]')].map(x=>safe(x.getAttribute('src'))).filter(x=>x&&!/avatars|logos/.test(x));
-  images.push(...extra);
+  images.push(...extra,...pageImages(d,raw));
   const dEl=d.querySelector('.project-description,.description-content');
   const text=d.body.textContent||'';
   const dlMatch=text.match(/([\d,.]+)\s*(?:downloads|downloads total)/i);
   return {id:'cf-'+slug,source:'CurseForge',title,summary:description,thumb,
-    images:[...new Set(images)].filter(x=>x!==thumb).slice(0,12),desc:description,html:dEl?cleanHTML(dEl.innerHTML):'',
+    images:[...new Map(images.map(u=>[upImg(u),u])).values()].filter(x=>x!==thumb).slice(0,12),desc:description,html:dEl?cleanHTML(dEl.innerHTML):'',
     downloads:dlMatch?Number(dlMatch[1].replace(/,/g,'')):0,versions:[],
     page,dl:`${page}/files`,added:Date.now()};
 }
