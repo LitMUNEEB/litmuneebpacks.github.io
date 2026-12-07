@@ -120,27 +120,61 @@ const getJSON=async u=>{const r=await fetch(u);if(!r.ok)throw new Error('HTTP '+
 const txt=h=>{const d=new DOMParser().parseFromString(h||'','text/html');return {t:(d.body.textContent||'').replace(/\s+\n/g,'\n').trim(),imgs:[...d.images].map(i=>i.src).filter(safe)}};
 
 async function fromCurseForge(url){
-  const m=url.match(/curseforge\.com\/minecraft\/(texture-packs)\/([\w-]+)/i);
-  if(!m)throw new Error('Ye CurseForge texture pack ka link nahi lag raha.');
-  const slug=m[2],page=`https://www.curseforge.com/minecraft/texture-packs/${slug}`;
+  let parsed;
+  try{parsed=new URL(url)}catch(e){throw new Error('Valid CurseForge URL paste karo.')}
+  if(!/^(www\.)?curseforge\.com$/i.test(parsed.hostname))throw new Error('Ye CurseForge link nahi lag raha.');
+  const m=parsed.pathname.match(/^\/(minecraft|minecraft-bedrock)\/texture-packs\/([\w-]+)/i);
+  if(!m)throw new Error('CurseForge Java ya Bedrock texture-pack URL paste karo.');
+  const page=`https://www.curseforge.com${parsed.pathname.replace(/\/+$/,'')}`;
+  const apiPath=parsed.pathname.replace(/\/+$/,'');
   let d;
-  try{d=await getJSON(`https://api.cfwidget.com/minecraft/texture-packs/${slug}`)}
-  catch(e){return await cfFallback(page,slug)}
-  const desc=txt(d.description),dl=d.download||{};
-  const vers=[...new Set(Object.keys(d.versions||{}).filter(v=>/^\d/.test(v)))].slice(0,4);
-  return {id:'cf-'+(d.id||slug),source:'CurseForge',title:d.title||slug,summary:d.summary||'',
-   thumb:safe(d.thumbnail),images:desc.imgs.slice(0,8),desc:desc.t.slice(0,1500),downloads:(d.downloads&&d.downloads.total)||0,
-   versions:vers,page,dl:dl.id?`${page}/download/${dl.id}`:`${page}/files`,added:Date.now()};
+  try{
+    d=await getJSON('https://api.cfwidget.com'+apiPath);
+    if(d&&d.status===202){
+      await new Promise(resolve=>setTimeout(resolve,1800));
+      d=await getJSON('https://api.cfwidget.com'+apiPath);
+    }
+    if(!d||(!d.title&&!d.name))throw new Error('Project data missing');
+  }catch(e){return await cfFallback(page,m[2])}
+  const rawDesc=d.description||d.body||'';
+  const desc=txt(rawDesc);
+  const total=typeof d.downloads==='number'?d.downloads:
+    (d.downloads&&Number(d.downloads.total||d.downloads.count))||
+    Number(d.total_downloads||d.download_count||0);
+  const thumb=safe(d.thumbnail||d.logo||d.icon);
+  const gallery=[...(Array.isArray(d.images)?d.images:[]),...desc.imgs]
+    .map(x=>typeof x==='string'?x:(x.url||x.src||'')).map(safe).filter(Boolean);
+  const file=d.download||{};
+  const fileId=file.id||file.file_id;
+  const versions=Array.isArray(d.versions)?d.versions:
+    (d.game_versions||Object.keys(d.versions||{}));
+  return {
+    id:'cf-'+(d.id||m[2]),source:'CurseForge',title:d.title||d.name||m[2],
+    summary:d.summary||d.short_description||'',
+    thumb,images:[...new Set(gallery)].filter(x=>x!==thumb).slice(0,8),
+    desc:desc.t.slice(0,4000)||String(rawDesc).replace(/<[^>]+>/g,' ').slice(0,4000),
+    downloads:total,versions:[...new Set(versions)].slice(0,4),
+    page,dl:file.url||file.download_url||(fileId?`${page}/download/${fileId}`:`${page}/files`),
+    added:Date.now()
+  };
 }
-async function cfFallback(page,slug){ // reads og: tags through a public proxy
+async function cfFallback(page,slug){
   const r=await fetch('https://api.allorigins.win/raw?url='+encodeURIComponent(page));
-  if(!r.ok)throw new Error('CurseForge se data nahi mila (HTTP '+r.status+').');
+  if(!r.ok)throw new Error('CurseForge se project data nahi mila (HTTP '+r.status+').');
   const d=new DOMParser().parseFromString(await r.text(),'text/html');
-  const og=p=>(d.querySelector(`meta[property="og:${p}"]`)||{}).content||'';
-  const title=og('title').replace(/\s*-\s*Texture Packs.*$/i,'')||slug;
-  if(/just a moment/i.test(d.title))throw new Error('CurseForge ne request block kar di.');
-  return {id:'cf-'+slug,source:'CurseForge',title,summary:og('description'),thumb:safe(og('image')),images:[],desc:og('description'),
-   downloads:0,versions:[],page,dl:`${page}/files`,added:Date.now()};
+  const meta=(...names)=>{for(const n of names){const el=d.querySelector(`meta[property="${n}"],meta[name="${n}"]`);if(el&&el.content)return el.content}return ''};
+  const title=meta('og:title','twitter:title')||d.querySelector('h1')?.textContent?.trim()||slug;
+  if(/just a moment|attention required/i.test(d.title+' '+d.body.textContent))throw new Error('CurseForge ne automated request block kar di. Thori dair baad dobara try karo.');
+  const description=meta('og:description','description','twitter:description');
+  const thumb=safe(meta('og:image','twitter:image'));
+  const images=[...d.querySelectorAll('meta[property="og:image"],meta[name="twitter:image"],.project-image img,.gallery img')]
+    .map(x=>safe(x.content||x.src||x.getAttribute('src'))).filter(Boolean);
+  const text=d.body.textContent||'';
+  const dlMatch=text.match(/([\d,.]+)\s*(?:downloads|downloads total)/i);
+  return {id:'cf-'+slug,source:'CurseForge',title,summary:description,thumb,
+    images:[...new Set(images)].filter(x=>x!==thumb).slice(0,8),desc:description,
+    downloads:dlMatch?Number(dlMatch[1].replace(/,/g,'')):0,versions:[],
+    page,dl:`${page}/files`,added:Date.now()};
 }
 async function fromModrinth(url){
   const m=url.match(/modrinth\.com\/(?:resourcepack|project)\/([\w-]+)/i);
@@ -161,10 +195,20 @@ async function importPack(){
     mine.unshift(p);save();render();$('#url').value='';msg.textContent='✓ Added: '+p.title;
   }catch(e){
     msg.className='err';msg.textContent='✗ '+e.message;
-    if(/curseforge/i.test(url)&&confirm('Auto-import fail ho gaya. Manually naam aur image dalna chahte ho?')){
-      const title=prompt('Pack ka naam:');if(title){const img=prompt('Image ka link (optional):')||'';
-      mine.unshift({id:'m-'+Date.now(),source:'CurseForge',title,summary:'',thumb:safe(img),images:[],desc:'',downloads:0,versions:[],page:url,dl:url,added:Date.now()});
-      save();render();msg.className='';msg.textContent='✓ Manually added: '+title}}
+    if(/curseforge/i.test(url)&&confirm('Auto-import fail ho gaya. Complete details manually add karna chahte ho?')){
+      const title=prompt('Pack ka naam:');
+      if(title){
+        const summary=prompt('Short description:')||'';
+        const desc=prompt('Full description:')||summary;
+        const img=prompt('Thumbnail image URL (optional):')||'';
+        const gallery=prompt('Gallery image URLs (comma separated, optional):')||'';
+        const downloads=Number((prompt('Total downloads (number, optional):')||'0').replace(/,/g,''))||0;
+        const versions=(prompt('Supported versions (comma separated, optional):')||'').split(',').map(x=>x.trim()).filter(Boolean);
+        mine.unshift({id:'m-'+Date.now(),source:'CurseForge',title,summary,thumb:safe(img),
+          images:gallery.split(',').map(x=>safe(x.trim())).filter(Boolean),desc,downloads,versions,
+          page:url,dl:url,added:Date.now()});
+        save();render();msg.className='';msg.textContent='✓ Manually added: '+title;
+      }}
   }finally{btn.disabled=false}
 }
 
