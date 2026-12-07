@@ -87,7 +87,7 @@ textarea#exp{display:none;width:100%;height:120px;margin-top:10px;background:#09
 
 <section class="admin" id="admin">
 <h2>IMPORT<span>_</span>PACK</h2>
-<p class="hint">CurseForge ya Modrinth ka link paste karo. Naam, title, images sab khud aa jayen ge. (Sirf is browser mein save hota hai — sab ko dikhane ke liye EXPORT karke code mein paste karo.)</p>
+<p class="hint">CurseForge ya Modrinth ka link paste karo. Auto-import tabhi chalega jab browser ko source API access de. CurseForge par network/CORS block ho to manual details bhar sakte ho. Imported packs is browser mein save hote hain; har imported card par REMOVE bhi milega. Sab ko dikhane ke liye EXPORT karke code mein paste karo.</p>
 <div class="irow"><input id="url" type="url" placeholder="https://www.curseforge.com/minecraft/texture-packs/..." autocomplete="off"><button id="go">IMPORT →</button></div>
 <div id="msg"></div><div class="alist" id="alist"></div>
 <div class="arow"><button id="exp-btn">EXPORT packs</button><button id="clr">CLEAR imported</button></div>
@@ -194,7 +194,11 @@ async function importPack(){
     if(all().some(x=>x.id===p.id)){msg.textContent='Ye pack pehle se added hai.';return}
     mine.unshift(p);save();render();$('#url').value='';msg.textContent='✓ Added: '+p.title;
   }catch(e){
-    msg.className='err';msg.textContent='✗ '+e.message;
+    msg.className='err';
+    const networkFail=/failed to fetch|networkerror|load failed/i.test(e.message||'');
+    msg.textContent=networkFail
+      ? '✗ Browser CurseForge data source tak nahi pohanch saka (network/CORS block). Ye URL ka error zaroori nahi. Neeche manual import se details add kar sakte ho.'
+      : '✗ '+e.message;
     if(/curseforge/i.test(url)&&confirm('Auto-import fail ho gaya. Complete details manually add karna chahte ho?')){
       const title=prompt('Pack ka naam:');
       if(title){
@@ -222,9 +226,9 @@ function render(){
    <div class="art" data-id="${esc(p.id)}">${p.thumb?`<img src="${esc(p.thumb)}" alt="${esc(p.title)}" loading="lazy" onerror="this.remove()">`:''}<span class="no">${String(i+1).padStart(2,'0')}</span><span class="src">${esc(p.source)}</span></div>
    <div class="meta"><h3 data-id="${esc(p.id)}">${esc(p.title)}</h3><p>${esc((p.summary||'').slice(0,110))}</p>
    <div class="tags">${p.downloads?`<span>↓ ${fmt(p.downloads)}</span>`:''}${(p.versions||[]).slice(0,2).map(v=>`<span>${esc(v)}</span>`).join('')}</div>
-   <div class="btns"><a class="btn fill" href="${esc(p.dl)}" target="_blank" rel="noopener">DOWNLOAD ↓</a><a class="btn" data-id="${esc(p.id)}" href="#" onclick="return false">VIEW</a></div></div></article>`).join('')
+   <div class="btns"><a class="btn fill" href="${esc(p.dl)}" target="_blank" rel="noopener">DOWNLOAD ↓</a><a class="btn" data-id="${esc(p.id)}" href="#" onclick="return false">VIEW</a>${mine.some(x=>x.id===p.id)?`<button class="btn" type="button" data-rm="${esc(p.id)}" title="Remove this imported pack">REMOVE ✕</button>`:''}</div></div></article>`).join('')
    :`<div class="empty"><b>NO PACKS YET.</b><br>Abhi koi pack add nahi hua.<br>Page ke aakhir mein <b>#admin</b> lagao (…/packs.html#admin) aur link import karo.</div>`;
-  $('#alist').innerHTML=mine.map(p=>`<div><span>${esc(p.title)}</span><button data-rm="${esc(p.id)}">REMOVE</button></div>`).join('');
+  $('#alist').innerHTML=mine.map(p=>`<div><span>${esc(p.title)}</span><button type="button" data-rm="${esc(p.id)}">REMOVE</button></div>`).join('');
 }
 function open_(id){
   const p=all().find(x=>x.id===id);if(!p)return;
