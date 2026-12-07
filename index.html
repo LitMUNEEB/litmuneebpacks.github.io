@@ -138,13 +138,16 @@ const PACKS=[
 ];
 
 const KEY='lm_packs_v1';
+const HIDE_KEY='lm_hidden_packs_v1';
+let hiddenPacks=[];try{hiddenPacks=JSON.parse(localStorage.getItem(HIDE_KEY)||'[]')}catch(e){}
+const saveHidden=()=>{try{localStorage.setItem(HIDE_KEY,JSON.stringify(hiddenPacks))}catch(e){}};
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const safe=u=>/^https?:\/\//i.test(u||'')?u:'';
 const fmt=n=>n>=1e6?(n/1e6).toFixed(1)+'M':n>=1e3?(n/1e3).toFixed(1)+'K':String(n||0);
 let mine=[];try{mine=JSON.parse(localStorage.getItem(KEY)||'[]')}catch(e){}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(mine))}catch(e){}};
-const all=()=>{const seen=new Set();return [...mine,...PACKS].filter(p=>!seen.has(p.id)&&seen.add(p.id))};
+const all=()=>{const seen=new Set();return [...mine,...PACKS].filter(p=>!hiddenPacks.includes(p.id)&&!seen.has(p.id)&&seen.add(p.id))};
 
 /* ---------- IMPORT (no API key) ---------- */
 const getJSON=async u=>{const r=await fetch(u);if(!r.ok)throw new Error('HTTP '+r.status);return r.json()};
@@ -257,7 +260,7 @@ function render(){
    <div class="art" data-id="${esc(p.id)}">${p.thumb?`<img src="${esc(p.thumb)}" alt="${esc(p.title)}" loading="lazy" onerror="this.remove()">`:''}<span class="no">${String(i+1).padStart(2,'0')}</span><span class="src">${esc(p.source)}</span></div>
    <div class="meta"><h3 data-id="${esc(p.id)}">${esc(p.title)}</h3><p>${esc((p.summary||'').slice(0,110))}</p>
    <div class="tags">${p.downloads?`<span>↓ ${fmt(p.downloads)}</span>`:''}${(p.versions||[]).slice(0,2).map(v=>`<span>${esc(v)}</span>`).join('')}</div>
-   <div class="btns"><a class="btn fill" href="${esc(p.dl)}" target="_blank" rel="noopener">DOWNLOAD ↓</a><a class="btn" data-id="${esc(p.id)}" href="#" onclick="return false">VIEW</a>${mine.some(x=>x.id===p.id)?`<button class="btn" type="button" data-rm="${esc(p.id)}" title="Remove this imported pack">REMOVE ✕</button>`:''}</div></div></article>`).join('')
+   <div class="btns"><a class="btn fill" href="${esc(p.dl)}" target="_blank" rel="noopener">DOWNLOAD ↓</a><a class="btn" data-id="${esc(p.id)}" href="#" onclick="return false">VIEW</a><button class="btn" type="button" data-rm="${esc(p.id)}" title="Remove this pack from this browser">REMOVE ✕</button></div></div></article>`).join('')
    :`<div class="empty"><b>NO PACKS YET.</b><br>Abhi koi pack add nahi hua.<br>Page ke aakhir mein <b>#admin</b> lagao (…/packs.html#admin) aur link import karo.</div>`;
   $('#alist').innerHTML=mine.map(p=>`<div><span>${esc(p.title)}</span><button type="button" data-rm="${esc(p.id)}">REMOVE</button></div>`).join('');
 }
@@ -278,7 +281,12 @@ const close_=()=>$('#mb').classList.remove('open');
 /* ---------- EVENTS ---------- */
 document.addEventListener('click',e=>{
   const t=e.target.closest('[data-id]');if(t&&!t.matches('a.btn.fill'))open_(t.dataset.id);
-  const r=e.target.closest('[data-rm]');if(r){mine=mine.filter(p=>p.id!==r.dataset.rm);save();render()}
+  const r=e.target.closest('[data-rm]');if(r){
+    const id=r.dataset.rm;
+    mine=mine.filter(p=>p.id!==id);
+    if(!hiddenPacks.includes(id))hiddenPacks.push(id);
+    save();saveHidden();render();
+  }
   if(e.target.id==='mb'||e.target.id==='cl')close_();
 });
 document.addEventListener('keydown',e=>{if(e.key==='Escape')close_()});
